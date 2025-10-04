@@ -1,0 +1,159 @@
+-- LocalScript (StarterPlayerScripts)
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+
+local localPlayer = Players.LocalPlayer
+
+local UNDER_OFFSET = 2
+local TWEEN_DURATION = 0.15
+local autoTeleport = false
+local isCooldown = false
+
+-- หาผู้เล่นใกล้ที่สุด
+local function findNearestPlayer()
+    local myChar = localPlayer.Character
+    if not myChar or not myChar:FindFirstChild("HumanoidRootPart") then return nil end
+    local myPos = myChar.HumanoidRootPart.Position
+
+    local nearest, nearestDist = nil, math.huge
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= localPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+            local dist = (p.Character.HumanoidRootPart.Position - myPos).Magnitude
+            if dist < nearestDist then
+                nearestDist = dist
+                nearest = p
+            end
+        end
+    end
+    return nearest
+end
+
+-- คำนวณตำแหน่งใต้เท้า
+local function calcUnderPosition(targetChar)
+    local targetHRP = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+    if not targetHRP then return nil end
+
+    local hum = targetChar:FindFirstChildOfClass("Humanoid")
+    local targetHeightOffset = hum and hum.HipHeight or 0
+
+    local underPos = targetHRP.Position - Vector3.new(0, (targetHeightOffset + UNDER_OFFSET), 0)
+    return CFrame.new(underPos)
+end
+
+-- วาร์ปไปใต้เท้า + หันขึ้น
+local function teleportUnderTarget(targetPlayer, useTween)
+    if not targetPlayer or not targetPlayer.Character then return end
+    local myChar = localPlayer.Character
+    local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myHRP then return end
+
+    local targetCFrame = calcUnderPosition(targetPlayer.Character)
+    if not targetCFrame then return end
+
+    -- หันขึ้นฟ้า
+    local pos = targetCFrame.Position
+    local lookUp = Vector3.new(0, 1, 0)
+    targetCFrame = CFrame.new(pos, pos + lookUp)
+
+    if useTween and TWEEN_DURATION > 0 then
+        local tweenInfo = TweenInfo.new(TWEEN_DURATION, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        TweenService:Create(myHRP, tweenInfo, {CFrame = targetCFrame}):Play()
+    else
+        myHRP.CFrame = targetCFrame
+    end
+end
+
+-- GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Parent = localPlayer:WaitForChild("PlayerGui")
+
+-- ปุ่ม C
+local tpButton = Instance.new("TextButton")
+tpButton.Size = UDim2.new(0,50,0,50)
+tpButton.Position = UDim2.new(0.5,0,0.3,0)
+tpButton.AnchorPoint = Vector2.new(0.5,0.5)
+tpButton.Text = "X"
+tpButton.TextScaled = true
+tpButton.Font = Enum.Font.GothamBold
+tpButton.BackgroundColor3 = Color3.fromRGB(200,200,200)
+tpButton.TextColor3 = Color3.fromRGB(200,200,200)
+tpButton.BorderSizePixel = 0
+tpButton.Active = true
+tpButton.Draggable = true
+tpButton.Parent = screenGui
+
+-- ตกแต่งปุ่ม
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(1,0)
+corner.Parent = tpButton
+
+local stroke = Instance.new("UIStroke")
+stroke.Thickness = 1.5
+stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+stroke.Color = Color3.fromRGB(200,200,200)
+stroke.Parent = tpButton
+
+local gradient = Instance.new("UIGradient")
+gradient.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(80,80,80)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(40,40,40))
+}
+gradient.Rotation = 90
+gradient.Parent = tpButton
+
+-- คลิกปุ่ม
+tpButton.MouseButton1Click:Connect(function()
+    if isCooldown then return end
+    isCooldown = true
+    autoTeleport = true
+
+    -- Animation สีเขียวตอนเปิด
+    TweenService:Create(tpButton, TweenInfo.new(0.25), {
+        BackgroundColor3 = Color3.fromRGB(0,200,0);
+        TextColor3 = Color3.fromRGB(255,255,255);
+    }):Play()
+
+    -- 🔹 รัน Remote
+    local args = {
+        {
+            Dash = Enum.KeyCode.W,
+            Key = Enum.KeyCode.Q,
+            Goal = "KeyPress"
+        }
+    }
+    if localPlayer.Character:FindFirstChild("Communicate") then
+        localPlayer.Character.Communicate:FireServer(unpack(args))
+    end
+
+    -- รอ 1.5 วิ แล้วปิด autoTeleport
+    task.delay(1.5, function()
+        autoTeleport = false
+        TweenService:Create(tpButton, TweenInfo.new(0.25), {
+            BackgroundColor3 = Color3.fromRGB(40,40,40);
+            TextColor3 = Color3.fromRGB(255,255,255);
+        }):Play()
+    end)
+
+    -- เริ่มคูลดาวน์ 6 วิ (โชว์บนปุ่ม)
+    local cooldownTime = 6
+    task.spawn(function()
+        while cooldownTime > 0 do
+            tpButton.Text = tostring(cooldownTime)
+            task.wait(1)
+            cooldownTime -= 1
+        end
+        tpButton.Text = "X"
+        isCooldown = false
+    end)
+end)
+
+-- Loop วาร์ปค้าง
+RunService.Heartbeat:Connect(function()
+    if autoTeleport then
+        local target = findNearestPlayer()
+        if target then
+            teleportUnderTarget(target, false) -- วาร์ปค้าง
+        end
+    end
+end)
